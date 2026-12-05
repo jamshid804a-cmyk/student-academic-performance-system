@@ -531,9 +531,6 @@ export default function ResultCardPage() {
           >
             <RotateCcw size={16} /> Reset Marks
           </Button>
-          <Button onClick={printResult} className="bg-emerald-600 hover:bg-emerald-700 text-white gap-2">
-            <Printer size={16} /> Print Class Result
-          </Button>
         </div>
       </div>
 
@@ -757,7 +754,7 @@ export default function ResultCardPage() {
                     </td>
                     <td className="px-3 py-3 text-slate-600">{r.completed ? r.remark : '—'}</td>
                     
-                    {/* NEW DMC BUTTON COLUMN */}
+                    {/* DMC BUTTON COLUMN */}
                     <td className="px-3 py-3 text-center">
                       <Button
                         onClick={() => generateDMC(r)}
@@ -787,8 +784,3 @@ export default function ResultCardPage() {
     </div>
   )
 }
-
-// ─────────────────────────────────────────────
-// Keep your existing printResult function below this line
-// (It was omitted here for brevity, but keep your original printResult function exactly as it is!)
-// ─────────────────────────────────────────────
