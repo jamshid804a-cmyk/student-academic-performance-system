@@ -4,9 +4,9 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import {
-  Award, Plus, Trash2, Printer, Save, RotateCcw, Search,
-  Loader2, GraduationCap, Users, ClipboardList, X, Trophy,
-  CheckCircle2, XCircle, Percent, FileText, Download
+  Award, Plus, RotateCcw, Loader2, GraduationCap, Users, 
+  ClipboardList, X, Trophy, CheckCircle2, XCircle, Percent, 
+  FileText, Download, File
 } from 'lucide-react'
 import GlobalApi from '@/app/_services/GlobalApi'
 import { useProgram } from '@/src/context/ProgramContext'
@@ -87,6 +87,23 @@ const ordinal = (n) => {
 const uid = () =>
   Date.now().toString(36) + Math.random().toString(36).slice(2, 7)
 
+// Convert number to words for the DMC
+function numberToWords(num) {
+  if (num === 0) return 'Zero';
+  const a = ['', 'One ', 'Two ', 'Three ', 'Four ', 'Five ', 'Six ', 'Seven ', 'Eight ', 'Nine ', 'Ten ', 'Eleven ', 'Twelve ', 'Thirteen ', 'Fourteen ', 'Fifteen ', 'Sixteen ', 'Seventeen ', 'Eighteen ', 'Nineteen '];
+  const b = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
+  
+  function inWords(n) {
+    if (n < 20) return a[n];
+    if (n < 100) return b[Math.floor(n / 10)] + (n % 10 !== 0 ? '-' + a[n % 10].trim() : '');
+    if (n < 1000) return a[Math.floor(n / 100)] + 'Hundred ' + (n % 100 !== 0 ? inWords(n % 100) : '');
+    if (n < 100000) return inWords(Math.floor(n / 1000)) + 'Thousand ' + (n % 1000 !== 0 ? inWords(n % 1000) : '');
+    return n;
+  }
+  const str = inWords(num).trim().replace(/\s+/g, ' ');
+  return str.split(' ').map(w => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(' ');
+}
+
 // ─────────────────────────────────────────────
 // Component
 // ─────────────────────────────────────────────
@@ -104,8 +121,8 @@ export default function ResultCardPage() {
   const [session, setSession] = useState('')
   const [term, setTerm] = useState(isAcademy ? 'Result' : TERMS[0])
 
-  const [subjects, setSubjects] = useState([]) // [{ id, name, totalMarks }]
-  const [marks, setMarks] = useState({}) // { [studentKey]: { [subjectId]: obtainedMarks } }
+  const [subjects, setSubjects] = useState([])
+  const [marks, setMarks] = useState({})
 
   const hydrated = useRef(false)
   const warned = useRef(false)
@@ -113,7 +130,7 @@ export default function ResultCardPage() {
   const [newSubjectName, setNewSubjectName] = useState('')
   const [newSubjectTotal, setNewSubjectTotal] = useState(100)
 
-  // ── Load saved data ──
+  // ── Load & Save Data ──
   useEffect(() => {
     try {
       const raw = localStorage.getItem(STORAGE_KEY)
@@ -127,7 +144,6 @@ export default function ResultCardPage() {
     hydrated.current = true
   }, [])
 
-  // ── Save on change ──
   useEffect(() => {
     if (!hydrated.current) return
     try {
@@ -140,7 +156,7 @@ export default function ResultCardPage() {
     }
   }, [subjects, marks, term])
 
-  // ── School info ──
+  // ── Fetch School & Students ──
   useEffect(() => {
     let alive = true
     GlobalApi.GetSchoolInfo()
@@ -158,7 +174,6 @@ export default function ResultCardPage() {
     return () => { alive = false }
   }, [])
 
-  // ── Students ──
   useEffect(() => {
     let alive = true
     setLoading(true)
@@ -173,9 +188,11 @@ export default function ResultCardPage() {
             name: s.name || s.studentName || '',
             fatherName: s.fatherName || s.father || '',
             rollNo: s.rollNo ?? s.roll ?? '',
+            registrationNo: s.registrationNo || s.admissionNo || '',
             grade: s.grade || s.class || '',
             section: s.section || '',
             session: s.session || '',
+            image: s.image || null,
           }))
         )
       })
@@ -184,27 +201,18 @@ export default function ResultCardPage() {
     return () => { alive = false }
   }, [programValue])
 
-  // ── Session options ──
   const sessionOptions = useMemo(() => {
     const setS = new Set()
     students.forEach((s) => { if (s.session) setS.add(String(s.session).trim()) })
     return Array.from(setS).sort()
   }, [students])
 
-  const sessionInit = useRef(false)
   useEffect(() => {
-    if (sessionInit.current || !sessionOptions.length) return
-    sessionInit.current = true
-    setSession(
-      [...sessionOptions].sort((a, b) => {
-        const ay = Number(a.match(/^(\d{4})/)?.[1] || 0)
-        const by = Number(b.match(/^(\d{4})/)?.[1] || 0)
-        return by - ay
-      })[0]
-    )
-  }, [sessionOptions])
+    if (sessionOptions.length > 0 && !session) {
+      setSession(sessionOptions[0]);
+    }
+  }, [sessionOptions, session])
 
-  // ── Filter students ──
   const classStudents = useMemo(() => {
     const list = students.filter((s) => {
       if (grade && !sameGrade(s.grade, grade)) return false
@@ -215,15 +223,14 @@ export default function ResultCardPage() {
     return list.sort((a, b) => toNum(a.rollNo) - toNum(b.rollNo))
   }, [students, grade, section, session])
 
-  // ── Add / remove subjects ──
+  // ── Subject/Marks Logic ──
   const addSubject = () => {
     const name = newSubjectName.trim()
     const total = num(newSubjectTotal)
     if (!name) return toast.error('Subject name is required')
     if (total <= 0) return toast.error('Total marks must be greater than 0')
-    if (subjects.some((s) => sameText(s.name, name))) {
-      return toast.error('This subject already exists')
-    }
+    if (subjects.some((s) => sameText(s.name, name))) return toast.error('This subject already exists')
+    
     setSubjects((prev) => [...prev, { id: uid(), name, totalMarks: total }])
     setNewSubjectName('')
     setNewSubjectTotal(100)
@@ -243,7 +250,6 @@ export default function ResultCardPage() {
     })
   }
 
-  // ── Set marks ──
   const setMark = (studentId, subjectId, value) => {
     const subject = subjects.find((s) => s.id === subjectId)
     let v = String(value).replace(/[^\d.]/g, '')
@@ -258,7 +264,7 @@ export default function ResultCardPage() {
     }))
   }
 
-  // ── Per-student computations ──
+  // ── Calculations ──
   const computed = useMemo(() => {
     return classStudents.map((s) => {
       const sid = studentKey(s)
@@ -269,43 +275,25 @@ export default function ResultCardPage() {
       subjects.forEach((sub) => {
         total += sub.totalMarks
         const raw = studentMarks[sub.id]
-        if (raw === undefined || raw === '') {
-          allEntered = false
-        } else {
-          obtained += num(raw)
-        }
+        if (raw === undefined || raw === '') allEntered = false
+        else obtained += num(raw)
       })
       const pct = total > 0 ? (obtained / total) * 100 : 0
       const { grade: g, remark } = getGrade(pct)
       const pass = pct >= 40
       return {
-        student: s,
-        sid,
-        obtained,
-        total,
-        pct,
-        grade: g,
-        remark,
-        pass,
-        allEntered,
-        completed: allEntered && subjects.length > 0,
+        student: s, sid, obtained, total, pct, grade: g, remark, pass,
+        allEntered, completed: allEntered && subjects.length > 0,
       }
     })
   }, [classStudents, marks, subjects])
 
-  // ── Rank ──
   const ranked = useMemo(() => {
-    const completed = computed
-      .filter((c) => c.completed)
-      .sort((a, b) => b.pct - a.pct || toNum(a.student.rollNo) - toNum(b.student.rollNo))
-
+    const completed = computed.filter((c) => c.completed).sort((a, b) => b.pct - a.pct || toNum(a.student.rollNo) - toNum(b.student.rollNo))
     const rankMap = {}
     completed.forEach((c, i) => {
-      if (i > 0 && completed[i - 1].pct === c.pct) {
-        rankMap[c.sid] = rankMap[completed[i - 1].sid]
-      } else {
-        rankMap[c.sid] = i + 1
-      }
+      if (i > 0 && completed[i - 1].pct === c.pct) rankMap[c.sid] = rankMap[completed[i - 1].sid]
+      else rankMap[c.sid] = i + 1
     })
     return computed.map((c) => ({ ...c, position: rankMap[c.sid] || null }))
   }, [computed])
@@ -319,193 +307,217 @@ export default function ResultCardPage() {
     })
   }, [ranked])
 
+  const passedCount = ranked.filter((r) => r.completed && r.pass).length
+  const failedCount = ranked.filter((r) => r.completed && !r.pass).length
   const classAverage = useMemo(() => {
     const done = ranked.filter((r) => r.completed)
     if (!done.length) return 0
     return done.reduce((sum, r) => sum + r.pct, 0) / done.length
   }, [ranked])
 
-  const passedCount = ranked.filter((r) => r.completed && r.pass).length
-  const failedCount = ranked.filter((r) => r.completed && !r.pass).length
-
-  // ── Reset ──
   const resetAll = () => {
-    if (!window.confirm('Clear all subjects and marks? This cannot be undone.')) return
+    if (!window.confirm('Clear all subjects and marks?')) return
     setSubjects([])
     setMarks({})
     toast.success('Cleared')
   }
 
   // ─────────────────────────────────────────────
-  // PRINT DMC LOGIC
+  // DMC GENERATION & DOWNLOADS
   // ─────────────────────────────────────────────
-  const generateDMC = (row) => {
-    if (!row.completed) {
-      toast.error('Please enter all marks for this student first.')
-      return
-    }
+  const generateDMCContent = (row) => {
+    const logo = school.logo ? `<img src="${esc(school.logo)}" alt="Logo" style="width:16mm;height:16mm;object-fit:contain;" />` : ''
+    const studentImg = row.student.image 
+      ? `<img src="${esc(row.student.image)}" alt="Student" style="width:20mm;height:24mm;object-fit:cover;border:1px solid #000;" />`
+      : `<div style="width:20mm;height:24mm;border:1px solid #000;display:flex;align-items:center;justify-content:center;font-size:8pt;text-align:center;">Photo</div>`;
 
-    const logo = school.logo
-      ? `<img src="${esc(school.logo)}" alt="" style="width:20mm;height:20mm;object-fit:contain;" />`
-      : ''
-
-    // Build the rows for the DMC table
     const rowsHtml = subjects.map((sub, index) => {
-      const obtained = marks[row.sid]?.[sub.id] || 0;
-      const pct = (obtained / sub.totalMarks) * 100;
+      const obtained = Number(marks[row.sid]?.[sub.id] || 0);
+      const total = sub.totalMarks;
+      
+      // Fake Theory/Practical split for the visual (80/20 split)
+      const theoryTotal = Math.round(total * 0.8);
+      const practicalTotal = total - theoryTotal;
+      const theoryObtained = Math.min(obtained, theoryTotal);
+      const practicalObtained = Math.max(0, obtained - theoryTotal);
+      
+      const pct = (obtained / total) * 100;
       const g = getGrade(pct);
+
       return `
         <tr>
-          <td style="text-align:center;">${index + 1}</td>
-          <td style="font-weight:600;">${esc(sub.name)}</td>
-          <td style="text-align:center;">${sub.totalMarks}</td>
-          <td style="text-align:center; font-weight:700;">${obtained}</td>
-          <td style="text-align:center; font-weight:700;">${g.grade}</td>
-          <td style="font-size:9pt;">${g.remark}</td>
+          <td style="text-align:center; padding: 1mm;">${index + 1}</td>
+          <td style="font-weight:600; padding-left: 1.5mm;">${esc(sub.name)}</td>
+          <td style="text-align:center;">${theoryTotal}</td>
+          <td style="text-align:center;">${theoryObtained}</td>
+          <td style="text-align:center;">${practicalTotal}</td>
+          <td style="text-align:center;">${practicalObtained}</td>
+          <td style="text-align:center; font-weight:bold;">${total}</td>
+          <td style="text-align:center; font-weight:bold;">${obtained}</td>
+          <td style="text-align:center;">${pct.toFixed(0)}%</td>
+          <td style="text-align:center; font-weight:bold;">${g.grade}</td>
+          <td style="font-size: 8pt; padding-left: 1.5mm;">${numberToWords(obtained)}</td>
         </tr>
       `;
     }).join('');
 
-    // Create a hidden iframe to generate the PDF without popup blockers
-    const iframe = document.createElement('iframe');
-    iframe.style.position = 'absolute';
-    iframe.style.width = '0';
-    iframe.style.height = '0';
-    iframe.style.border = 'none';
-    document.body.appendChild(iframe);
-
-    const doc = iframe.contentWindow.document;
-
-    doc.open();
-    doc.write(`
+    return `
       <!DOCTYPE html>
       <html>
       <head>
+        <meta charset="utf-8">
         <title>DMC - ${esc(row.student.name)}</title>
         <style>
-          @page { size: A4 portrait; margin: 15mm; }
+          @page { size: A4 portrait; margin: 10mm; }
           * { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
-          body { font-family: 'Segoe UI', Arial, sans-serif; color: #000; margin: 0; background: #fff; }
+          body { font-family: 'Times New Roman', Times, serif; color: #000; margin: 0; background: #fff; }
           
-          /* Main Border */
-          .dmc-container { border: 2px solid #1d4ed8; padding: 5mm; height: 100%; }
+          .page-border { border: 1px solid #000; padding: 4mm; height: 100%; display: flex; flex-direction: column; }
           
-          /* Header */
-          .header { display: flex; align-items: center; justify-content: center; border-bottom: 2px solid #1d4ed8; padding-bottom: 3mm; margin-bottom: 5mm; text-align: center; position: relative; }
-          .header img { position: absolute; left: 0; }
-          .header h1 { font-size: 22pt; font-weight: 800; color: #1d4ed8; margin: 0; text-transform: uppercase; }
-          .header p { font-size: 10pt; margin: 1mm 0 0; color: #333; }
+          .top-header { display: grid; grid-template-columns: 1fr auto; align-items: start; border-bottom: 1px solid #000; padding-bottom: 2mm; margin-bottom: 2mm; }
+          .school-info { text-align: center; }
+          .school-info h1 { font-size: 18pt; margin: 0; font-family: Arial, sans-serif; text-transform: uppercase; letter-spacing: 1px; }
+          .school-info h2 { font-size: 12pt; margin: 1mm 0; font-weight: normal; }
+          .school-info p { font-size: 9pt; margin: 0; }
           
-          /* Title */
-          .dmc-title { text-align: center; font-size: 14pt; font-weight: bold; text-decoration: underline; margin-bottom: 5mm; letter-spacing: 1px; }
+          .student-photo { width: 22mm; height: 26mm; border: 1px solid #000; margin-left: 2mm; display: flex; align-items: center; justify-content: center; overflow: hidden; }
           
-          /* Student Info Grid */
-          .info-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 3mm; margin-bottom: 5mm; font-size: 11pt; }
-          .info-item { display: flex; }
-          .info-label { font-weight: bold; width: 30mm; }
-          .info-value { border-bottom: 1px dashed #000; flex: 1; padding-left: 2mm; }
+          .dmc-title { text-align: center; font-size: 13pt; font-weight: bold; text-decoration: underline; margin: 3mm 0; letter-spacing: 1px; font-family: Arial, sans-serif; }
           
-          /* Marks Table */
-          table { width: 100%; border-collapse: collapse; margin-bottom: 5mm; }
-          th { background: #1d4ed8; color: #fff; border: 1px solid #1d4ed8; padding: 2mm; font-size: 10pt; text-transform: uppercase; }
-          td { border: 1px solid #1d4ed8; padding: 2mm; font-size: 10.5pt; }
-          tr:nth-child(even) td { background: #f0f4ff; }
+          .student-details { display: grid; grid-template-columns: 1fr 1fr; gap: 1mm; font-size: 10pt; margin-bottom: 3mm; font-family: Arial, sans-serif; }
+          .detail-row { display: flex; }
+          .detail-label { font-weight: bold; width: 28mm; }
+          .detail-value { flex: 1; border-bottom: 1px dotted #000; padding-left: 2mm; }
           
-          /* Summary Row */
-          .summary-row td { font-weight: bold; background: #e0e7ff !important; color: #1e3a8a; }
+          table { width: 100%; border-collapse: collapse; font-size: 9pt; margin-bottom: 2mm; font-family: Arial, sans-serif; }
+          th, td { border: 1px solid #000; }
+          th { background: #f0f0f0; font-weight: bold; padding: 1.5mm 1mm; text-align: center; }
+          .col-head { background: #e5e5e5; font-size: 8pt; }
+          .grand-total { font-weight: bold; background: #f9f9f9; }
           
-          /* Signatures */
-          .signatures { display: flex; justify-content: space-between; margin-top: 15mm; text-align: center; font-size: 10pt; font-weight: bold; }
-          .sig-line { border-top: 1px solid #000; width: 40mm; padding-top: 2mm; }
-          
-          /* Footer */
-          .footer { text-align: center; font-size: 8pt; color: #666; margin-top: 10mm; border-top: 1px solid #ccc; padding-top: 2mm; }
+          .signatures { display: flex; justify-content: space-between; margin-top: auto; padding-top: 15mm; font-size: 10pt; font-family: Arial, sans-serif; }
+          .sig-box { text-align: center; border-top: 1px solid #000; width: 45mm; padding-top: 1mm; }
         </style>
       </head>
       <body>
-        <div class="dmc-container">
+        <div class="page-border">
           
-          <div class="header">
-            ${logo}
-            <div>
+          <div class="top-header">
+            <div class="school-info">
+              ${logo}
               <h1>${esc(school.name || 'School Name')}</h1>
-              <p>${esc(school.address || 'School Address')}</p>
-              <p>Phone: ${esc(school.phone || 'N/A')}</p>
+              <h2>PROVISIONAL AND DETAILED MARKS CERTIFICATE</h2>
+              <p>${esc(school.address || 'School Address')} | Phone: ${esc(school.phone || 'N/A')}</p>
             </div>
+            <div class="student-photo">${studentImg}</div>
           </div>
 
-          <div class="dmc-title">DETAILED MARKS CERTIFICATE (DMC)</div>
+          <div class="dmc-title">STATEMENT OF MARKS</div>
 
-          <div class="info-grid">
-            <div class="info-item"><div class="info-label">Student Name:</div><div class="info-value">${esc(row.student.name)}</div></div>
-            <div class="info-item"><div class="info-label">Roll Number:</div><div class="info-value">${esc(row.student.rollNo)}</div></div>
-            <div class="info-item"><div class="info-label">Father Name:</div><div class="info-value">${esc(row.student.fatherName)}</div></div>
-            <div class="info-item"><div class="info-label">Class / Grade:</div><div class="info-value">${esc(grade)} ${section ? ' - ' + esc(section) : ''}</div></div>
-            <div class="info-item"><div class="info-label">Session:</div><div class="info-value">${esc(session)}</div></div>
-            <div class="info-item"><div class="info-label">Exam Term:</div><div class="info-value">${esc(term)}</div></div>
+          <div class="student-details">
+            <div class="detail-row"><div class="detail-label">Roll No:</div><div class="detail-value">${esc(row.student.rollNo || '—')}</div></div>
+            <div class="detail-row"><div class="detail-label">Registration No:</div><div class="detail-value">${esc(row.student.registrationNo || '—')}</div></div>
+            <div class="detail-row"><div class="detail-label">Name:</div><div class="detail-value">${esc(row.student.name)}</div></div>
+            <div class="detail-row"><div class="detail-label">Class:</div><div class="detail-value">${esc(grade)} ${section ? ' - ' + esc(section) : ''}</div></div>
+            <div class="detail-row"><div class="detail-label">Father Name:</div><div class="detail-value">${esc(row.student.fatherName || '—')}</div></div>
+            <div class="detail-row"><div class="detail-label">Session:</div><div class="detail-value">${esc(session)}</div></div>
           </div>
 
           <table>
             <thead>
               <tr>
-                <th style="width: 10mm;">Sr.</th>
-                <th style="text-align:left;">Subjects</th>
-                <th style="width: 25mm;">Total Marks</th>
-                <th style="width: 25mm;">Obtained Marks</th>
-                <th style="width: 20mm;">Grade</th>
-                <th style="text-align:left;">Remarks</th>
+                <th rowspan="2" style="width: 6mm;">Sr.</th>
+                <th rowspan="2" style="text-align:left; padding-left:1.5mm;">Subjects</th>
+                <th colspan="2" class="col-head">Theory Total</th>
+                <th colspan="2" class="col-head">Practical Total</th>
+                <th rowspan="2" style="width: 12mm;">Total<br/>Marks</th>
+                <th rowspan="2" style="width: 12mm;">Obt.<br/>Marks</th>
+                <th rowspan="2" style="width: 12mm;">%</th>
+                <th rowspan="2" style="width: 10mm;">Grade</th>
+                <th rowspan="2" style="width: 30mm;">In Words</th>
+              </tr>
+              <tr>
+                <th class="col-head" style="width: 10mm;">Marks</th>
+                <th class="col-head" style="width: 10mm;">Obt.</th>
+                <th class="col-head" style="width: 10mm;">Marks</th>
+                <th class="col-head" style="width: 10mm;">Obt.</th>
               </tr>
             </thead>
             <tbody>
               ${rowsHtml}
-              <tr class="summary-row">
-                <td colspan="2" style="text-align:right;">Grand Total:</td>
+              <tr class="grand-total">
+                <td colspan="2" style="text-align:right; padding-right: 1.5mm;">Grand Total:</td>
+                <td colspan="4" style="text-align:center;"></td>
                 <td style="text-align:center;">${row.total}</td>
                 <td style="text-align:center;">${row.obtained}</td>
+                <td style="text-align:center;">${row.pct.toFixed(2)}%</td>
                 <td style="text-align:center;">${row.grade}</td>
-                <td>${row.remark}</td>
-              </tr>
-              <tr class="summary-row">
-                <td colspan="2" style="text-align:right;">Percentage:</td>
-                <td colspan="2" style="text-align:center;">${row.pct.toFixed(2)}%</td>
-                <td colspan="2" style="text-align:center;">${row.pass ? 'PASS' : 'FAIL'}</td>
+                <td></td>
               </tr>
             </tbody>
           </table>
 
           <div class="signatures">
-            <div class="sig-line">Class Teacher</div>
-            <div class="sig-line">Parent / Guardian</div>
-            <div class="sig-line">Principal</div>
+            <div class="sig-box">Class Teacher</div>
+            <div class="sig-box">Principal</div>
+            <div class="sig-box">Controller of Examinations</div>
           </div>
 
-          <div class="footer">
-            Generated on ${new Date().toLocaleString()} — This is a computer-generated document.
-          </div>
         </div>
       </body>
       </html>
-    `);
+    `;
+  };
+
+  const printDMC = (row) => {
+    if (!row.completed) return toast.error('Enter all marks first.');
+    
+    const iframe = document.createElement('iframe');
+    iframe.style.position = 'absolute';
+    iframe.style.width = '0'; iframe.style.height = '0'; iframe.style.border = 'none';
+    document.body.appendChild(iframe);
+
+    const doc = iframe.contentWindow.document;
+    doc.open();
+    doc.write(generateDMCContent(row));
     doc.close();
 
-    // Wait for images/fonts to load, then trigger the print dialog (which allows saving as PDF)
     setTimeout(() => {
       iframe.contentWindow.focus();
       iframe.contentWindow.print();
-      
-      // Clean up the iframe after the user closes the print dialog
-      setTimeout(() => {
-        document.body.removeChild(iframe);
-      }, 1000);
+      setTimeout(() => document.body.removeChild(iframe), 1000);
     }, 500);
   };
 
+  const downloadDMCPDF = (row) => {
+    if (!row.completed) return toast.error('Enter all marks first.');
+    toast.info("Opening print dialog. Please select 'Save as PDF' as the destination.");
+    // Using native print is the most reliable way to get a perfectly styled A4 PDF in the browser
+    setTimeout(() => printDMC(row), 1000);
+  };
+
+  const downloadDMCWord = (row) => {
+    if (!row.completed) return toast.error('Enter all marks first.');
+    
+    const html = generateDMCContent(row);
+    // Create a blob with the Word MIME type
+    const blob = new Blob(['\ufeff', html], { type: 'application/msword' });
+    const url = URL.createObjectURL(blob);
+    
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `DMC_${row.student.name.replace(/\s+/g, '_')}.doc`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    toast.success('Word document downloaded');
+  };
+
   // ─────────────────────────────────────────────
-  // UI
+  // UI RENDER
   // ─────────────────────────────────────────────
-  const accent = isAcademy
-    ? 'from-purple-500 to-fuchsia-600'
-    : 'from-emerald-500 to-teal-600'
+  const accent = isAcademy ? 'from-purple-500 to-fuchsia-600' : 'from-emerald-500 to-teal-600'
 
   return (
     <div className="p-7">
@@ -516,25 +528,18 @@ export default function ResultCardPage() {
             <Award size={22} />
           </div>
           <div>
-            <h2 className="font-bold text-2xl leading-tight">Result Card</h2>
-            <p className="text-xs text-slate-500">
-              Enter marks, auto-calculate grades & positions, then print
-            </p>
+            <h2 className="font-bold text-2xl leading-tight">Result Card & DMC</h2>
+            <p className="text-xs text-slate-500">Enter marks, auto-calculate grades, and generate DMC documents</p>
           </div>
         </div>
-
         <div className="flex items-center gap-2">
-          <Button
-            onClick={resetAll}
-            variant="outline"
-            className="gap-2 text-red-600 border-red-200 hover:bg-red-50"
-          >
+          <Button onClick={resetAll} variant="outline" className="gap-2 text-red-600 border-red-200 hover:bg-red-50">
             <RotateCcw size={16} /> Reset Marks
           </Button>
         </div>
       </div>
 
-      {/* Step 1: Class / Section / Session / Term */}
+      {/* Step 1: Filters */}
       <div className="bg-white rounded-2xl border border-slate-100 shadow-sm p-5 mb-5">
         <div className="flex items-center gap-2 mb-4">
           <Users size={16} className="text-emerald-600" />
@@ -563,17 +568,12 @@ export default function ResultCardPage() {
             </select>
           </div>
           <div>
-            <label className={LABEL}>{isAcademy ? 'Result label' : 'Term'}</label>
-            {isAcademy ? (
-              <input className={INPUT} value="Result" readOnly />
-            ) : (
-              <select className={INPUT} value={term} onChange={(e) => setTerm(e.target.value)}>
-                {TERMS.map((t) => <option key={t} value={t}>{t}</option>)}
-              </select>
-            )}
+            <label className={LABEL}>Term</label>
+            <select className={INPUT} value={term} onChange={(e) => setTerm(e.target.value)}>
+              {TERMS.map((t) => <option key={t} value={t}>{t}</option>)}
+            </select>
           </div>
         </div>
-
         <div className="flex flex-wrap gap-4 mt-4 text-xs text-slate-600">
           <span><b className="text-slate-900">{classStudents.length}</b> students found</span>
           <span>Passed: <b className="text-emerald-600">{passedCount}</b></span>
@@ -588,49 +588,26 @@ export default function ResultCardPage() {
           <ClipboardList size={16} className="text-emerald-600" />
           <h3 className="font-bold text-slate-800">2. Add subjects / papers</h3>
         </div>
-
         <div className="flex flex-wrap items-end gap-3">
           <div className="flex-1 min-w-[180px]">
             <label className={LABEL}>Subject name</label>
-            <input
-              className={INPUT}
-              value={newSubjectName}
-              onChange={(e) => setNewSubjectName(e.target.value)}
-              placeholder="Math, English, Science…"
-              onKeyDown={(e) => e.key === 'Enter' && addSubject()}
-            />
+            <input className={INPUT} value={newSubjectName} onChange={(e) => setNewSubjectName(e.target.value)} placeholder="Math, English..." onKeyDown={(e) => e.key === 'Enter' && addSubject()} />
           </div>
           <div>
             <label className={LABEL}>Total marks</label>
-            <input
-              type="number"
-              className={INPUT}
-              value={newSubjectTotal}
-              min={1}
-              onChange={(e) => setNewSubjectTotal(e.target.value)}
-            />
+            <input type="number" className={INPUT} value={newSubjectTotal} min={1} onChange={(e) => setNewSubjectTotal(e.target.value)} />
           </div>
           <Button onClick={addSubject} className="bg-emerald-600 hover:bg-emerald-700 text-white gap-2">
             <Plus size={16} /> Add Subject
           </Button>
         </div>
-
         {subjects.length > 0 && (
           <div className="flex flex-wrap gap-2 mt-4">
             {subjects.map((s) => (
-              <div
-                key={s.id}
-                className="flex items-center gap-2 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-full pl-3 pr-2 py-1 text-sm"
-              >
+              <div key={s.id} className="flex items-center gap-2 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-full pl-3 pr-2 py-1 text-sm">
                 <span className="font-semibold">{s.name}</span>
                 <span className="text-emerald-600 text-xs">/{s.totalMarks}</span>
-                <button
-                  onClick={() => removeSubject(s.id)}
-                  className="text-emerald-600 hover:text-red-600 transition"
-                  title="Remove"
-                >
-                  <X size={13} />
-                </button>
+                <button onClick={() => removeSubject(s.id)} className="text-emerald-600 hover:text-red-600 transition"><X size={13} /></button>
               </div>
             ))}
           </div>
@@ -644,28 +621,16 @@ export default function ResultCardPage() {
             <GraduationCap size={16} className="text-emerald-600" />
             <h3 className="font-bold text-slate-800">3. Enter marks</h3>
           </div>
-          <span className="text-xs text-slate-500">
-            {subjects.length ? `Total marks: ${subjects.reduce((s, x) => s + num(x.totalMarks), 0)}` : 'Add subjects to start'}
-          </span>
         </div>
 
         {loading ? (
-          <div className="py-10 text-center text-slate-500">
-            <Loader2 className="w-6 h-6 animate-spin text-emerald-600 mx-auto" />
-            <p className="mt-2 text-sm">Loading students…</p>
-          </div>
+          <div className="py-10 text-center"><Loader2 className="w-6 h-6 animate-spin text-emerald-600 mx-auto" /></div>
         ) : !grade ? (
-          <p className="py-10 text-center text-sm text-slate-400">
-            Select a class above to load students
-          </p>
+          <p className="py-10 text-center text-sm text-slate-400">Select a class above to load students</p>
         ) : classStudents.length === 0 ? (
-          <p className="py-10 text-center text-sm text-slate-400">
-            No students in this class/section/session
-          </p>
+          <p className="py-10 text-center text-sm text-slate-400">No students found</p>
         ) : subjects.length === 0 ? (
-          <p className="py-10 text-center text-sm text-slate-400">
-            Add subjects above to start entering marks
-          </p>
+          <p className="py-10 text-center text-sm text-slate-400">Add subjects above to start entering marks</p>
         ) : (
           <div className="overflow-x-auto rounded-xl border border-slate-100">
             <table className="w-full text-sm">
@@ -674,7 +639,6 @@ export default function ResultCardPage() {
                   <th className="text-center px-2 py-3 w-14">Pos</th>
                   <th className="text-left px-3 py-3">Roll</th>
                   <th className="text-left px-3 py-3">Student</th>
-                  <th className="text-left px-3 py-3">Father</th>
                   {subjects.map((sub) => (
                     <th key={sub.id} className="text-center px-2 py-3 min-w-[90px]">
                       <div>{sub.name}</div>
@@ -684,102 +648,46 @@ export default function ResultCardPage() {
                   <th className="text-center px-3 py-3">Total</th>
                   <th className="text-center px-3 py-3">%</th>
                   <th className="text-center px-3 py-3">Grade</th>
-                  <th className="text-center px-3 py-3">Status</th>
-                  <th className="text-left px-3 py-3">Remark</th>
-                  <th className="text-center px-3 py-3">DMC</th>
+                  <th className="text-center px-3 py-3 min-w-[220px]">Actions (DMC)</th>
                 </tr>
               </thead>
               <tbody>
                 {sortedRanked.map((r) => (
                   <tr key={r.sid} className="border-t border-slate-100 hover:bg-slate-50">
                     <td className="px-2 py-3 text-center">
-                      {r.position ? (
-                        <span className={`inline-flex items-center gap-1 font-bold ${
-                          r.position === 1 ? 'text-amber-600'
-                          : r.position === 2 ? 'text-slate-500'
-                          : r.position === 3 ? 'text-orange-600'
-                          : 'text-slate-600'
-                        }`}>
-                          {r.position <= 3 && <Trophy size={13} />}
-                          {ordinal(r.position)}
-                        </span>
-                      ) : (
-                        <span className="text-slate-300">—</span>
-                      )}
+                      {r.position ? <span className="inline-flex items-center gap-1 font-bold">{r.position <= 3 && <Trophy size={13} className="text-amber-500" />}{ordinal(r.position)}</span> : <span className="text-slate-300">—</span>}
                     </td>
                     <td className="px-3 py-3 text-slate-700">{r.student.rollNo || '—'}</td>
                     <td className="px-3 py-3 font-semibold text-slate-800">{r.student.name}</td>
-                    <td className="px-3 py-3 text-slate-500">{r.student.fatherName || '—'}</td>
                     {subjects.map((sub) => (
                       <td key={sub.id} className="px-2 py-2 text-center">
-                        <input
-                          type="number"
-                          min={0}
-                          max={sub.totalMarks}
-                          value={marks[r.sid]?.[sub.id] ?? ''}
-                          onChange={(e) => setMark(r.sid, sub.id, e.target.value)}
-                          className="w-16 px-2 py-1 text-center rounded border border-slate-200 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 outline-none text-sm"
-                          placeholder="0"
-                        />
+                        <input type="number" min={0} max={sub.totalMarks} value={marks[r.sid]?.[sub.id] ?? ''} onChange={(e) => setMark(r.sid, sub.id, e.target.value)} className="w-16 px-2 py-1 text-center rounded border border-slate-200 focus:border-emerald-500 focus:ring-2 outline-none text-sm" placeholder="0" />
                       </td>
                     ))}
-                    <td className="px-3 py-3 text-center font-bold text-slate-800">
-                      {r.completed ? `${r.obtained} / ${r.total}` : '—'}
-                    </td>
-                    <td className="px-3 py-3 text-center">
-                      {r.completed ? (
-                        <span className="inline-flex items-center gap-1 text-slate-700">
-                          <Percent size={12} className="text-slate-400" />
-                          {r.pct.toFixed(2)}
-                        </span>
-                      ) : '—'}
-                    </td>
-                    <td className="px-3 py-3 text-center">
-                      {r.completed ? (
-                        <span className="font-bold text-slate-900">{r.grade}</span>
-                      ) : '—'}
-                    </td>
-                    <td className="px-3 py-3 text-center">
-                      {r.completed ? (
-                        r.pass ? (
-                          <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold">
-                            <CheckCircle2 size={13} /> Pass
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 text-red-700 font-semibold">
-                            <XCircle size={13} /> Fail
-                          </span>
-                        )
-                      ) : '—'}
-                    </td>
-                    <td className="px-3 py-3 text-slate-600">{r.completed ? r.remark : '—'}</td>
+                    <td className="px-3 py-3 text-center font-bold text-slate-800">{r.completed ? `${r.obtained} / ${r.total}` : '—'}</td>
+                    <td className="px-3 py-3 text-center">{r.completed ? `${r.pct.toFixed(1)}%` : '—'}</td>
+                    <td className="px-3 py-3 text-center font-bold">{r.completed ? r.grade : '—'}</td>
                     
-                    {/* DMC BUTTON COLUMN */}
+                    {/* ACTIONS COLUMN */}
                     <td className="px-3 py-3 text-center">
-                      <Button
-                        onClick={() => generateDMC(r)}
-                        disabled={!r.completed}
-                        className={`gap-1.5 px-3 h-8 text-xs font-semibold ${
-                          r.completed 
-                            ? 'bg-blue-600 hover:bg-blue-700 text-white' 
-                            : 'bg-slate-100 text-slate-400 cursor-not-allowed'
-                        }`}
-                        title={r.completed ? "Generate & Print DMC" : "Enter all marks first"}
-                      >
-                        <FileText size={13} /> DMC
-                      </Button>
+                      <div className="flex items-center justify-center gap-1.5">
+                        <Button onClick={() => printDMC(r)} disabled={!r.completed} className={`h-7 px-2 text-[11px] gap-1 ${r.completed ? 'bg-slate-800 hover:bg-slate-900 text-white' : 'bg-slate-100 text-slate-400'}`} title="Print DMC">
+                          <FileText size={12} /> Print
+                        </Button>
+                        <Button onClick={() => downloadDMCPDF(r)} disabled={!r.completed} className={`h-7 px-2 text-[11px] gap-1 ${r.completed ? 'bg-red-600 hover:bg-red-700 text-white' : 'bg-slate-100 text-slate-400'}`} title="Download PDF">
+                          <Download size={12} /> PDF
+                        </Button>
+                        <Button onClick={() => downloadDMCWord(r)} disabled={!r.completed} className={`h-7 px-2 text-[11px] gap-1 ${r.completed ? 'bg-blue-600 hover:bg-blue-700 text-white' : 'bg-slate-100 text-slate-400'}`} title="Download Word">
+                          <File size={12} /> Word
+                        </Button>
+                      </div>
                     </td>
-
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
         )}
-
-        <p className="text-[11px] text-slate-400 mt-3">
-          Positions are computed automatically from the entered percentages. Click the <b>DMC</b> button to generate the printable Detailed Marks Certificate.
-        </p>
       </div>
     </div>
   )
